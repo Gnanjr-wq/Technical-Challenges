@@ -1,0 +1,74 @@
+<header class="header">
+  <div class="header-inner">
+    <div class="brand">
+      <span class="brand-icon" aria-hidden="true">▥</span>
+      <div><h1>AI Usage Tracker</h1><p>Monitoramento do consumo de IA</p></div>
+    </div>
+  </div>
+</header>
+<main class="page">
+  <section class="intro">
+    <div><h2>Visão de consumo</h2><p>Consulte os eventos de uso por pessoa desenvolvedora.</p></div>
+  </section>
+  <form class="filter" (ngSubmit)="search()">
+    <div class="field">
+      <label for="developer">Developer ID</label>
+      <input id="developer" name="developer" [(ngModel)]="developerId" placeholder="Ex.: dev-123" required [disabled]="loading()">
+    </div>
+    <div class="field">
+      <label for="month">Mês (UTC)</label>
+      <input id="month" name="month" type="month" [(ngModel)]="month" required [disabled]="loading()">
+    </div>
+    <button type="submit" [disabled]="loading()">{{ loading() ? 'Consultando…' : 'Consultar' }}</button>
+  </form>
+
+  @if (loading()) {
+    <section class="state" role="status">Consultando a API…</section>
+  } @else if (error()) {
+    <section class="state error" role="alert"><strong>Erro na consulta</strong><p>{{ error() }}</p></section>
+  } @else if (notFound()) {
+    <section class="state"><strong>Nenhum evento encontrado</strong><p>Confira o developer ID ou registre um evento antes de consultar.</p></section>
+  } @else if (summary(); as result) {
+    <section class="section-title"><h2>Resumo mensal</h2><span>{{ result.developer_id }} · {{ result.month }}</span></section>
+    @if (result.total_events === 0) {
+      <div class="state compact">Nenhum evento neste mês. Os eventos recentes de outros meses aparecem abaixo.</div>
+    }
+    <div class="cards">
+      <article class="metric"><span>Custo total</span><strong>{{ result.total_cost_usd | currency:'USD':'symbol':'1.2-6' }}</strong><small>USD no mês</small></article>
+      <article class="metric"><span>Total de eventos</span><strong>{{ result.total_events | number }}</strong><small>Registros no mês</small></article>
+      <article class="metric"><span>Última atividade</span><strong class="date">{{ result.last_activity ? (result.last_activity | date:'dd/MM/yyyy HH:mm':'UTC') : '—' }}</strong><small>Horário UTC</small></article>
+    </div>
+    <section class="panel">
+      <h2>Consumo por ferramenta</h2>
+      <div class="table-wrap">
+        <table>
+          <thead><tr><th>Ferramenta</th><th class="number">Quantidade</th><th>Unidade</th><th class="number">Custo (USD)</th><th class="number">Eventos</th></tr></thead>
+          <tbody>
+            @for (tool of tools; track tool.key) {
+              <tr><td class="tool"><span class="tool-dot" [class]="tool.key"></span>{{ tool.name }}</td><td class="number">{{ result.by_tool[tool.key].quantity | number:'1.0-6' }}</td><td>{{ tool.unit }}</td><td class="number">{{ result.by_tool[tool.key].cost_usd | currency:'USD':'symbol':'1.2-6' }}</td><td class="number">{{ result.by_tool[tool.key].events }}</td></tr>
+            }
+          </tbody>
+        </table>
+      </div>
+    </section>
+    <section class="panel">
+      <div class="section-title"><h2>Eventos recentes</h2><span>Até 20 · todos os meses</span></div>
+      @if (events().length === 0) {
+        <p class="empty">Não há eventos recentes.</p>
+      } @else {
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Data e hora (UTC)</th><th>Ferramenta</th><th class="number">Quantidade</th><th class="number">Custo (USD)</th><th>Evento</th></tr></thead>
+            <tbody>
+              @for (event of events(); track event.event_id + event.timestamp) {
+                <tr><td>{{ event.timestamp | date:'dd/MM/yyyy HH:mm:ss':'UTC' }}</td><td>{{ toolName(event.tool) }}</td><td class="number">{{ event.quantity | number:'1.0-6' }} {{ toolUnit(event.tool) }}</td><td class="number">{{ event.cost_usd | currency:'USD':'symbol':'1.2-6' }}</td><td><code [title]="event.event_id">{{ event.event_id.slice(0, 8) }}…</code></td></tr>
+              }
+            </tbody>
+          </table>
+        </div>
+      }
+    </section>
+  } @else {
+    <section class="state"><strong>Escolha um desenvolvedor e um mês</strong><p>Preencha os filtros e selecione Consultar para visualizar o consumo.</p></section>
+  }
+</main>
