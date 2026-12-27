@@ -1,0 +1,58 @@
+﻿# ==================================================
+# TECHNICAL CHALLENGES
+# Regras gerais de versionamento
+# ==================================================
+
+# Arquivos compactados e backups
+*.[zZ][iI][pP]
+*.rar
+*.7z
+*.tar
+*.tar.gz
+*.tgz
+*.bak
+
+# Variaveis de ambiente
+.env
+.env.*
+!.env.example
+
+# Credenciais locais
+*.pem
+*.key
+*.pfx
+*.p12
+
+# Python
+.venv/
+venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Node.js e Angular
+node_modules/
+dist/
+.angular/
+
+# Testes e cobertura
+coverage/
+.coverage
+coverage.out
+
+# Arquivos temporarios
+*.log
+*.tmp
+*.exe
+
+# Editores
+.vscode/
+.idea/
+
+# Sistema operacional
+.DS_Store
+Thumbs.db
+Desktop.ini
+
+# Materiais auxiliares de desenvolvimento
+/ai-usage-tracker/docs/LOVABLE_PROMPT.md
