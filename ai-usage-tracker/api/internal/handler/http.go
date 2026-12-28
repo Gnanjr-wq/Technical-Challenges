@@ -30,6 +30,7 @@ func New(repo Repository, logger *slog.Logger)*Handler{
 }
 func (h *Handler) Routes()http.Handler{
 	mux:=http.NewServeMux()
+        mux.HandleFunc("GET /developers", h.developers)
 	mux.HandleFunc("POST /events",h.create)
 	mux.HandleFunc("GET /developers/{id}/events",h.events)
 	mux.HandleFunc("GET /developers/{id}/summary",h.summary)
@@ -99,6 +100,10 @@ func (h *Handler) summary(w http.ResponseWriter,r *http.Request){
 		if err!=nil{h.fail(w,r,err);return}
 		if len(anyEvents)==0{missing(w);return}
 	}
+        if r.URL.Query().Get("include") == "events" {
+                h.summaryWithEvents(w, id, month, events)
+                return
+        }
 	write(w,http.StatusOK,domain.CalculateSummary(id,month,events))
 }
 

@@ -26,10 +26,51 @@ export class AppComponent {
     { key: 'bedrock', name: 'Amazon Bedrock', unit: 'Tokens' }
   ];
 
-  developerId = 'dev-123';
+  readonly developers = signal<string[]>([]);
+  readonly directoryError = signal(false);
+  readonly pending = signal(false);
+  readonly monthly = signal<UsageEvent[]>([]);
+  readonly recent = signal(false);
+  selected = '';
+  developerId = '';
+
+  ngOnInit(): void { this.refresh(); }
+
+  refresh(): void {
+    if (this.pending() || this.loading()) return;
+    this.pending.set(true);
+    this.directoryError.set(false);
+    this.api.getDevelopers().pipe(finalize(() => this.pending.set(false))).subscribe({
+      next: ({items}) => {
+        this.developers.set(items);
+        if (!items.includes(this.selected)) {
+          this.choose(items.includes('dev-123') ? 'dev-123' : (items[0] ?? ''));
+        }
+      },
+      error: () => { this.directoryError.set(true); this.choose(''); }
+    });
+  }
+
+  clearResult(): void {
+    this.summary.set(null);
+    this.events.set([]);
+    this.monthly.set([]);
+    this.notFound.set(false);
+    this.error.set('');
+    this.recent.set(false);
+  }
+
+  choose(id: string): void {
+    this.clearResult();
+    this.selected = this.developerId = id;
+    if (id && this.month) this.search();
+  }
+
   month = new Date().toISOString().slice(0, 7);
 
   search(): void {
+    if (this.loading()) return;
+    this.clearResult();
     const id = this.developerId.trim();
     if (!id || !/^\d{4}-(0[1-9]|1[0-2])$/.test(this.month)) {
       this.summary.set(null);
@@ -44,11 +85,13 @@ export class AppComponent {
     this.summary.set(null);
     this.events.set([]);
     forkJoin({
-      summary: this.api.getSummary(id, this.month),
+      summary: this.api.getDashboard(id, this.month),
       events: this.api.getEvents(id)
     }).pipe(finalize(() => this.loading.set(false))).subscribe({
       next: result => {
         this.summary.set(result.summary);
+        this.monthly.set(result.summary.items);
+        this.recent.set(result.summary.total_events === 0);
         this.events.set(result.events.items);
       },
       error: (err: HttpErrorResponse) => {

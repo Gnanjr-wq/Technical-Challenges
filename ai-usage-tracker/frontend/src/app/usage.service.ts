@@ -7,6 +7,17 @@ import { EventList, UsageSummary } from './models';
 export class UsageService {
   private readonly http = inject(HttpClient);
 
+  getDevelopers(): Observable<{items: string[]}> {
+    return this.http.get<{items: string[]}>('/api/developers');
+  }
+
+  getDashboard(id: string, month: string): Observable<UsageSummary & EventList> {
+    return this.http.get<UsageSummary & EventList>(
+      '/api/developers/' + encodeURIComponent(id) + '/summary',
+      { params: { month, include: 'events' } }
+    );
+  }
+
   // Nginx (Docker) and the Angular dev proxy forward /api to Go.
   getSummary(developerId: string, month: string): Observable<UsageSummary> {
     const params = new HttpParams().set('month', month);
