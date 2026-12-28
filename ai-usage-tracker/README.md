@@ -6,20 +6,11 @@ O projeto explora a integração entre uma API REST em Go, uma aplicação Angul
 
 **Versão:** 0.1.0
 
-**Status:** Em desenvolvimento, com compilação e validação integrada pendentes.
+**Validação local em 28/12/2026** · Os seis resumos mensais conferiram com os 18 registros do seed no DynamoDB. [Resultados e roteiro de reprodução](docs/VALIDACAO.md).
 
 ## Arquitetura
 
-```text
-Cliente (curl / seed.sh / seed.ps1)
-     | POST /events
-     v
-Go API :8080 -----> DynamoDB no LocalStack :4566
-     ^                    |
-     | GET /developers   | PK + SK, Query
-     |
-Angular :4200 (Nginx /api)
-```
+O script envia eventos à API na porta 8080. O Angular consulta o caminho `/api` pela porta 4200. O Nginx encaminha as consultas à API, que lê e grava no DynamoDB do LocalStack.
 
 - Go 1.26, biblioteca net/http, AWS SDK Go v2 e shopspring/decimal.
 - Angular 21 standalone e TypeScript.
@@ -27,27 +18,23 @@ Angular :4200 (Nginx /api)
 - O backend cria automaticamente a tabela no startup. O frontend usa proxy /api para evitar CORS; no Docker o Nginx encaminha para http://api:8080/. O proxy de desenvolvimento aponta para localhost:8080.
 - Todas as portas publicadas ficam limitadas a 127.0.0.1. Credenciais app-local fictícias, sem acesso à AWS real.
 
-## Rodar
+## Execução local
 
-Requisitos: Docker com plugin Compose, conexão para baixar imagens/dependências no primeiro build. O repositório não exige conta AWS.
-Na raiz do projeto ai-usage-tracker:
+Use Docker com Compose e containers Linux. O primeiro build precisa de internet. A partir da raiz do repositório, execute em um terminal:
 
 ```sh
+cd ai-usage-tracker
 docker compose up
 ```
 
-Aguarde os serviços. Para reconstruir: `docker compose up --build`. Frontend: http://localhost:4200. API: http://localhost:8080. LocalStack: http://localhost:4566.
+Mantenha o terminal aberto. Quando [a API](http://localhost:8080/health) responder com status `ok`, abra outro terminal na pasta `ai-usage-tracker` e execute uma das opções de carga.
 
-Popular a aplicação:
+- Bash ou Git Bash — `bash scripts/seed.sh`
+- PowerShell — `powershell.exe -NoProfile -File .\scripts\seed.ps1`
 
-```sh
-bash scripts/seed.sh
-```
+Acesse [o painel](http://localhost:4200), clique em **Atualizar lista**, selecione `dev-123` e dezembro de 2026 e clique em **Consultar**. O resumo esperado contém três eventos e US$ 1,59. **Recentes** mostra até 20 eventos de todos os meses, mantendo o resumo do mês selecionado. Expanda **Detalhes** para conferir o identificador e o horário original.
 
-No Windows (PowerShell): `powershell -NoProfile -File .\scripts\seed.ps1`.
-O seed envia 18 eventos válidos com três desenvolvedores, três ferramentas e novembro/dezembro de 2026; também envia três inválidos. Na tela, pesquise dev-123 e 2026-12 (3 eventos; USD 1,59). Os IDs e timestamps do seed são fixos para tornar a demonstração repetível.
-
-Consulte [docs/VALIDACAO.md](docs/VALIDACAO.md) para passos, resultados esperados e checklist; os resultados esperados não são evidências de testes já realizados.
+A carga tem datas fixas de novembro e dezembro de 2026. O painel inicia no mês corrente em UTC. Escolha explicitamente o período da carga.
 
 ## Contrato HTTP
 
@@ -56,6 +43,8 @@ Consulte [docs/VALIDACAO.md](docs/VALIDACAO.md) para passos, resultados esperado
 | POST | /events | 201 Created; 400 com todos os erros dos campos |
 | GET | /developers/{developer_id}/events?limit=20 | 200, ordenação decrescente, limite padrão 20 (1–100); 404 sem dados |
 | GET | /developers/{developer_id}/summary?month=2026-12 | 200, resumo mensal; mês atual UTC se omitido; 404 sem desenvolvedor |
+| GET | `/developers` | 200 com IDs distintos em ordem alfabética |
+| GET | `/developers/{developer_id}/summary?month=2026-12&include=events` | 200 com resumo e eventos do mês em `items` |
 | GET | /health | 200 ao acessar a tabela ativa; 503 se indisponível |
 
 Exemplo de POST:
@@ -71,19 +60,19 @@ Exemplo de POST:
 }
 ```
 
-Em PowerShell:
+Para gravar um evento de teste separado dos dados do seed e consultar o mês em UTC, use o PowerShell. Execute após a reconciliação, pois a gravação altera a contagem total.
 ```powershell
-$event = @{event_id=[guid]::NewGuid().ToString(); developer_id="dev-123"; tool="devin"; quantity=12.5; cost_usd=28.13; timestamp=(Get-Date).ToUniversalTime().ToString("o")} | ConvertTo-Json
+$event = @{event_id=[guid]::NewGuid().ToString(); developer_id="dev-exemplo"; tool="devin"; quantity=12.5; cost_usd=28.13; timestamp=(Get-Date).ToUniversalTime().ToString("o")} | ConvertTo-Json
 Invoke-RestMethod -Method Post -Uri http://localhost:8080/events -ContentType "application/json" -Body $event
-Invoke-RestMethod 'http://localhost:8080/developers/dev-123/summary?month=2026-12'
-Invoke-RestMethod 'http://localhost:8080/developers/dev-123/events?limit=20'
+Invoke-RestMethod 'http://localhost:8080/developers/dev-exemplo/summary'
+Invoke-RestMethod 'http://localhost:8080/developers/dev-exemplo/events?limit=20'
 ```
 
 Valores de resposta são números JSON. Se o mês não tiver eventos mas o desenvolvedor existir, retorna resumo zerado (última atividade nula); se ele nunca tiver registrado eventos, retorna 404. Argumentos inválidos retornam 400. Erro de armazenamento retorna 503 e gera log.
 
 ## Escolhas técnicas
 
-**DynamoDB:** a partition key `developer_id` agrupa os eventos por desenvolvedor. A sort key `event_key` combina timestamp UTC em formato fixo de nanossegundos e UUID, por exemplo `2026-12-15T10:30:00.000000000Z#8f14e45f-ceea-4c6a-a1b2-3d4e5f6a7b8c`. O formato fixo garante ordenação lexicográfica temporal e o UUID diferencia dois eventos com mesmo timestamp. A listagem usa Query com a partition key, ordem decrescente e limite. O resumo usa Query com a mesma partition key e prefixo do mês na sort key; percorre todas as páginas internas. Não é preciso Scan da tabela inteira. Todas as consultas usam leitura consistente para facilitar uma demonstração após POST. O mês e a última atividade são definidos em UTC.
+**DynamoDB:** a partition key `developer_id` agrupa os eventos por desenvolvedor. A sort key `event_key` combina timestamp UTC em formato fixo de nanossegundos e UUID, por exemplo `2026-12-15T10:30:00.000000000Z#8f14e45f-ceea-4c6a-a1b2-3d4e5f6a7b8c`. O formato fixo garante ordenação lexicográfica temporal e o UUID diferencia dois eventos com mesmo timestamp. A listagem usa Query com a partition key, ordem decrescente e limite. O resumo usa Query com a mesma partition key e prefixo do mês na sort key; percorre todas as páginas internas. Essas duas consultas dispensam a leitura da tabela inteira. A rota adicional `GET /developers` usa um `Scan` paginado, projeta `developer_id` e remove repetições. Para uma base maior, avaliaria manter um cadastro de desenvolvedores separado. Todas as consultas usam leitura consistente para facilitar uma demonstração após POST. O mês e a última atividade são definidos em UTC.
 
 O identificador do desenvolvedor é aparado; UUID é canônico e normalizado em minúsculas; tool aceita somente os três valores válidos; números são validados separadamente, inclusive tipos e limites de representação do DynamoDB. A API retorna todos os erros de campo num objeto JSON válido. JSON estruturalmente inválido retorna erro de corpo. O timestamp deve ter fuso horário e não estar no futuro.
 
@@ -91,27 +80,20 @@ O identificador do desenvolvedor é aparado; UUID é canônico e normalizado em 
 
 **Separação:** handler trata HTTP; domain contém validação e regras puras; repository acessa DynamoDB; cmd/api conecta tudo. Angular separa service, interfaces e componente.
 
-**Infra:** versão Community anterior do LocalStack fixada para tentativa de execução local sem token. Desde março de 2026 as versões atuais requerem autenticação LocalStack; a tag antiga é uma concessão de compatibilidade para este exercício local e precisa ser testada. Não é uma recomendação para produção. [Comunicado oficial](https://blog.localstack.cloud/localstack-single-image-next-steps/). Sem autenticação, autorização ou implantação em produção: aplicação estritamente local, com dados sintéticos. Dados podem ser perdidos ao recriar o container LocalStack; repetir seed. 
+**Ambiente local.** O teste usou LocalStack Community 4.14.0 com dados sintéticos. A API cria a tabela ao iniciar. Após uma parada do LocalStack, a tabela voltou vazia. Reexecute o seed se necessário. A aplicação não implementa autenticação nem autorização.
+
 Configuração por variáveis de ambiente do serviço API: `DYNAMODB_ENDPOINT`, `DYNAMODB_TABLE`, `AWS_REGION`, `PORT`.
 
-## Testes
+## Testes e dependências
 
-Backend: testes da validação acumulada, data UTC, precisão decimal, chave temporal, resumo e status HTTP com repositório fake.
-
-Frontend: testes de service com HttpTestingController, verificando URL, parâmetros e resposta.
-
-Os Dockerfiles executam os testes e builds. Para gerar lockfiles e executar os testes no notebook, siga [docs/VALIDACAO.md](docs/VALIDACAO.md).
-
-**Status de validação:** O ambiente Docker e a configuração do Compose foram verificados. A compilação, os testes automatizados e a integração entre os serviços permanecem pendentes.
+Os Dockerfiles executam os testes de Go e Angular antes de gerar as imagens finais. O backend verifica os módulos com `go mod verify` e usa `-mod=readonly`. O frontend usa npm 11.21.3 e `npm ci` com o lockfile versionado. Veja [como repetir os testes](docs/VALIDACAO.md).
 
 ## Limitações e próximos passos
 
-- Não há deduplicação global por event_id: envio do mesmo developer/timestamp/UUID sobrescreve a mesma chave; UUID repetido com timestamp ou developer diferente seria outro item. Uma implementação futura usaria gravação transacional de uma chave de idempotência independente e responderia 409.
-- Sem paginação explícita no frontend; a API limita listagem a 100, e percorre todas as páginas para resumo.
-- Não há CI nem OpenAPI e teste real de integração automatizado ainda. Logs JSON e encerramento controlado foram implementados, mas precisam de teste local.
-- Lockfiles (go.sum e package-lock.json) precisam ser gerados no primeiro ambiente que tenha dependências disponíveis.
-- Interface inicial utilizável após build; design pode ser refinado a partir de protótipo Lovable.
-- Validar a compatibilidade entre LocalStack, AWS SDK e Angular, incluindo os testes de integração.
+- A mesma combinação de desenvolvedor, instante e UUID sobrescreve o item. Alterar o instante ou o desenvolvedor permite contar o mesmo UUID novamente. Uma chave de idempotência gravada em transação permitiria recusar duplicatas com HTTP 409.
+- A interface não oferece paginação do histórico. Uma continuação por cursor permitiria buscar eventos anteriores.
+- Gráficos de evolução mensal e distribuição de custos por ferramenta facilitariam a comparação entre períodos.
+- A auditoria completa ainda apontou 18 ocorrências na validação local. Os detalhes estão no roteiro. A automação dos testes em CI permanece como melhoria futura.
 
 ## Inteligência Artificial no desenvolvimento
 
@@ -132,8 +114,7 @@ O processo de aprendizado contempla a revisão do código gerado,
 a compreensão das decisões de arquitetura, a execução dos testes
 e a identificação de oportunidades de melhoria.
 
-As validações realizadas e os ajustes implementados serão
-documentados ao longo da evolução do projeto.
+Também usei o ChatGPT para investigar conflitos de dependências, revisar a seleção de desenvolvedores e preparar a reconciliação dos custos. Executei os testes localmente e comparei os resultados com os dados sintéticos.
 
 A aplicação utiliza dados sintéticos e não depende de chamadas
 a serviços de inteligência artificial para seu funcionamento.

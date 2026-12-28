@@ -31,7 +31,7 @@ de conceitos em cenários reais e simulados.
 
 | Projeto | Tecnologias | Status |
 |---|---|---|
-| [AI Usage Tracker](./ai-usage-tracker/) | Go, Angular, DynamoDB, Docker e LocalStack | Em desenvolvimento |
+| [AI Usage Tracker](./ai-usage-tracker/) | Go, Angular, DynamoDB, Docker e LocalStack | Validado localmente · [Resultados](./ai-usage-tracker/docs/VALIDACAO.md) |
 
 ### 01. AI Usage Tracker
 
