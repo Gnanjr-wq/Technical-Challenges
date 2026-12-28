@@ -1,79 +1,66 @@
-﻿# Roteiro de validação local (pendente de execução)
+# Validação local do AI Usage Tracker
 
-## Antes do build
-No terminal PowerShell do VS Code, na raiz do projeto:
-```powershell
-git --version
-docker --version
-docker compose version
-docker compose config
-```
-Docker Desktop deve estar iniciado com containers Linux. A aplicação não exige conta AWS real. A tag LocalStack 4.14.0 foi escolhida para teste local sem autenticação (disponibilidade/funcionamento precisam ser confirmados). Não use `latest`: as imagens atuais exigem token LocalStack.
+Em 28/12/2026, um clone do commit `f3aa73e` iniciou os três serviços com `docker compose up`. O teste usou um projeto Compose separado no mesmo computador, com possibilidade de reutilizar o cache do Docker.
 
-## Executar
+## Reproduzir a carga
+
+Na pasta `ai-usage-tracker`, com as portas 4200, 8080 e 4566 livres, execute `docker compose up`. Deixe o terminal aberto. Em outro PowerShell, na mesma pasta, confira os serviços e a contagem inicial.
+
 ```powershell
-docker compose up --build -d
 docker compose ps
-docker compose logs --tail 80 api
 Invoke-RestMethod http://localhost:8080/health
+docker compose exec -T localstack awslocal dynamodb scan --table-name ai_usage_events --select COUNT --consistent-read
 ```
-Esperado: localstack e api healthy; frontend running; health com status ok.
+
+O teste começou com a tabela criada automaticamente e zero registros. O frontend respondeu HTTP 200. Para repetir os totais abaixo, use uma base vazia. No Git Bash, execute `bash scripts/seed.sh`. No Windows com Git instalado no caminho padrão, também é possível chamar o Bash pelo PowerShell.
 
 ```powershell
-pwsh -NoProfile -File .\scripts\seed.ps1
+& "C:\Program Files\Git\bin\bash.exe" "./scripts/seed.sh"
+if ($LASTEXITCODE -ne 0) { throw "Falha na carga" }
+docker compose exec -T localstack awslocal dynamodb scan --table-name ai_usage_events --select COUNT --consistent-read
+Invoke-RestMethod http://localhost:4200/api/developers | ConvertTo-Json
 ```
-Se usa Windows PowerShell, execute `powershell -NoProfile -ExecutionPolicy RemoteSigned -File .\scripts\seed.ps1`. Se a execução de script estiver bloqueada e não quiser mudar políticas, use Git Bash: `bash scripts/seed.sh`.
 
-18 POSTs válidos devem retornar 201 e três inválidos, 400. Abra http://localhost:4200, informe dev-123 e 2026-12 e pressione Consultar.
+Foram aceitos 18 eventos (HTTP 201) e rejeitados três (HTTP 400). A tabela terminou com 18 registros. O proxy retornou os três IDs esperados.
 
-## Confirmação independente
-| Developer | Mês UTC | Eventos | Custo USD |
-|---|---|---:|---:|
-| dev-123 | 2026-11 | 3 | 0.69 |
-| dev-123 | 2026-12 | 3 | 1.59 |
-| dev-456 | 2026-11 | 3 | 2.49 |
-| dev-456 | 2026-12 | 3 | 3.39 |
-| dev-789 | 2026-11 | 3 | 4.29 |
-| dev-789 | 2026-12 | 3 | 5.19 |
+## Reconciliação por desenvolvedor e mês UTC
+
+Os custos e as contagens foram comparados entre o arquivo `scripts/seed-valid.jsonl`, o DynamoDB e o resumo da API via Nginx. A contagem dos detalhes mensais também coincidiu. A comparação é agregada.
+
+| Desenvolvedor | Mês | Eventos | Origem (USD) | Banco (USD) | API (USD) |
+|---|---|---:|---:|---:|---:|
+| dev-123 | 2026-11 | 3 | 0,69 | 0,69 | 0,69 |
+| dev-123 | 2026-12 | 3 | 1,59 | 1,59 | 1,59 |
+| dev-456 | 2026-11 | 3 | 2,49 | 2,49 | 2,49 |
+| dev-456 | 2026-12 | 3 | 3,39 | 3,39 | 3,39 |
+| dev-789 | 2026-11 | 3 | 4,29 | 4,29 | 4,29 |
+| dev-789 | 2026-12 | 3 | 5,19 | 5,19 | 5,19 |
+| **Total** | | **18** | **17,64** | **17,64** | **17,64** |
+
+Para conferir um grupo e a ordem do histórico, execute:
 
 ```powershell
-Invoke-RestMethod 'http://localhost:8080/developers/dev-123/summary?month=2026-12' | ConvertTo-Json -Depth 8
-Invoke-RestMethod 'http://localhost:8080/developers/dev-123/events?limit=2' | ConvertTo-Json -Depth 8
+Invoke-RestMethod 'http://localhost:4200/api/developers/dev-123/summary?month=2026-12&include=events' | ConvertTo-Json -Depth 8
+Invoke-RestMethod 'http://localhost:4200/api/developers/dev-123/events?limit=2' | ConvertTo-Json -Depth 8
 ```
-Confirme: 3 ferramentas, 3 eventos no mês, USD 1.59 no resumo, e os dois últimos timestamps decrescentes.
 
-## Testes de erro e estados
-- Dev inexistente → 404; UI exibe estado sem dados.
-- Dev existente com mês sem eventos → 200, resumo zerado e eventos recentes de todos os meses.
-- `month=abc`, `limit=101`, `limit=0` → 400.
-- POST inválido → 400 e todos os erros dos campos.
-- Derrube somente LocalStack para testar saúde/erro da API, depois reexecute o ambiente.
-- Reexecute o seed: IDs e timestamps idênticos devem sobrescrever as mesmas chaves, sem aumentar as contagens; isto não é deduplicação global por UUID.
-- Validar logs, responsividade da interface, execução dos serviços e organização do código-fonte.
-- Rode `docker compose down`; posteriormente `docker compose up --build` e repita a validação. Dados são de demonstração e devem ser semeados novamente.
+## Falha e recuperação
 
-## Testes e lockfiles
-O Dockerfile do backend executa `go test ./...`; o do frontend executa `npm test` e `npm run build`. Para gerar os arquivos de lock no host antes do commit (Docker Desktop iniciado):
-```powershell
-$apiPath = (Resolve-Path .\api).Path
-docker run --rm --mount "type=bind,source=$apiPath,target=/src" -w /src golang:1.26-bookworm go mod tidy
-$frontendPath = (Resolve-Path .\frontend).Path
-docker run --rm --mount "type=bind,source=$frontendPath,target=/app" -w /app node:22-bookworm-slim npm install --package-lock-only
-```
-Confirme `api/go.sum` e `frontend/package-lock.json`. Se preferir, com Go e Node instalados localmente, use `cd api; go mod tidy; go test ./...` e `cd ../frontend; npm install; npm test; npm run build`. Revisar os resultados antes do versionamento.
+1. Abra [o painel](http://localhost:4200) e consulte `dev-123` em dezembro de 2026.
+2. No segundo terminal, execute `docker compose stop api`. Mantenha o LocalStack e o frontend ativos.
+3. Atualize a lista e consulte o ID manualmente. A interface exibiu “Lista indisponível” e “Erro na consulta”.
+4. Execute `docker compose up -d --no-deps --wait api`. Confira o endpoint de saúde e repita a contagem da tabela.
+5. Atualize a lista e consulte o mesmo período. A API voltou a responder com status `ok`. A tabela manteve 18 registros e a tela exibiu três eventos, US$ 1,59 e última atividade em 10/12/2026 às 10h30 UTC.
 
-## Checklist final
-- [ ] Build do Go e Angular sem erro
-- [ ] Testes de backend e frontend passam
-- [ ] Compose inicia três serviços automaticamente
-- [ ] DynamoDB criou tabela e grava/lê eventos
-- [ ] 18 válidos com HTTP 201, 3 inválidos com 400
-- [ ] Resumo mensal, ordenação e limites corretos
-- [ ] Interface Angular com estados de carga, erro e vazio
-- [ ] README atualizado com evidências, limitações e uso real de IA
-- [ ] Lockfiles versionados
-- [ ] Repositório GitHub atualizado e documentação revisada
-- [ ] Demonstração funcional da aplicação em ambiente local
+Em outro teste, após a parada também do LocalStack, a tabela voltou vazia. A configuração local não garante retenção entre execuções.
 
-Não marque como aprovado um teste que ainda não foi executado.
+## Testes e limites das evidências
 
+- Backend — oito testes passaram, incluindo validação acumulada, precisão decimal, ordenação e respostas HTTP.
+- Frontend — três testes passaram, incluindo troca de desenvolvedor, alternância do histórico e mês sem consumo.
+- Para repetir os testes durante a compilação, execute `docker compose build --no-cache api` e depois `docker compose build --no-cache frontend`. Esses comandos adicionais são opcionais.
+- Um ID inexistente retornou 404 nas duas consultas e a interface exibiu “Nenhum evento encontrado”. Para um ID existente em mês vazio, a API retornou 200, totais zerados e última atividade nula.
+- A consulta de `dev-123` em outubro de 2026 apresentou custo e quantidade de eventos zerados, última atividade ausente e seis eventos recentes de outros períodos.
+- A simulação de rede 3G no Chrome DevTools confirmou respostas HTTP 200 nas consultas de resumo e histórico. A verificação visual do indicador durante o carregamento permanece pendente.
+- A indisponibilidade temporária da API foi tratada pela interface, com recuperação da consulta após o restabelecimento do serviço.
+- Na revisão das dependências, a auditoria do npm sem dependências de desenvolvimento reportou zero ocorrências. A auditoria completa reportou 13 moderadas e cinco altas. Os resultados podem variar à medida que novos avisos são publicados.
