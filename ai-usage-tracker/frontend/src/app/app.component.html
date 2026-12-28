@@ -12,17 +12,25 @@
   </section>
   <form class="filter" (ngSubmit)="search()">
     <div class="field">
-      <label for="developer">Developer ID</label>
-      <input id="developer" name="developer" [(ngModel)]="developerId" placeholder="Ex.: dev-123" required [disabled]="loading()">
+      <label for="developer">Desenvolvedor</label>
+      <select id="developer" name="developer" [ngModel]="selected" (ngModelChange)="choose($event)" [disabled]="loading() || pending()">
+        @for (id of developers(); track id) { <option [value]="id">{{ id }}</option> }
+        <option value="">{{ pending() ? 'Carregando…' : 'Digitar outro ID…' }}</option>
+      </select>
+      @if (!selected && !pending()) {
+        <input aria-label="ID manual" name="manual" [(ngModel)]="developerId" (ngModelChange)="clearResult()" placeholder="Ex.: dev-123" required [disabled]="loading()">
+      }
     </div>
     <div class="field">
       <label for="month">Mês (UTC)</label>
-      <input id="month" name="month" type="month" [(ngModel)]="month" required [disabled]="loading()">
+      <input id="month" name="month" type="month" [ngModel]="month" (ngModelChange)="month = $event; clearResult(); month && developerId.trim() && search()" required [disabled]="loading()">
     </div>
-    <button type="submit" [disabled]="loading()">{{ loading() ? 'Consultando…' : 'Consultar' }}</button>
+    <button type="button" class="refresh" (click)="refresh()" [disabled]="pending() || loading()">Atualizar lista</button>
+    <button type="submit" [disabled]="loading() || pending()">{{ loading() ? 'Consultando…' : 'Consultar' }}</button>
   </form>
 
-  @if (loading()) {
+  @if (directoryError()) { <p role="alert">Lista indisponível. Digite o ID ou atualize a lista.</p> }
+  @if (loading() || pending()) {
     <section class="state" role="status">Consultando a API…</section>
   } @else if (error()) {
     <section class="state error" role="alert"><strong>Erro na consulta</strong><p>{{ error() }}</p></section>
@@ -39,6 +47,28 @@
       <article class="metric"><span>Última atividade</span><strong class="date">{{ result.last_activity ? (result.last_activity | date:'dd/MM/yyyy HH:mm':'UTC') : '—' }}</strong><small>Horário UTC</small></article>
     </div>
     <section class="panel">
+      <div class="section-title">
+        <h2>Eventos · {{ result.developer_id }}</h2>
+        <div class="tabs" role="group" aria-label="Período dos eventos">
+          <button type="button" [attr.aria-pressed]="!recent()" (click)="recent.set(false)">Mês selecionado ({{ monthly().length }})</button>
+          <button type="button" [attr.aria-pressed]="recent()" (click)="recent.set(true)">Recentes ({{ events().length }})</button>
+        </div>
+      </div>
+      <p class="context">{{ recent() ? 'Últimos 20 eventos de todos os meses' : result.month }} · Horários em UTC</p>
+      @for (event of (recent() ? events() : monthly()); track event.event_id + event.timestamp) {
+        <details>
+          <summary>
+            <b><i class="tool-dot" [class]="event.tool"></i>{{ toolName(event.tool) }}</b>
+            <time>{{ event.timestamp | date:'dd/MM/yyyy HH:mm:ss':'UTC' }}</time>
+            <span>{{ event.quantity | number:'1.0-6' }} {{ toolUnit(event.tool) }}</span>
+            <strong>{{ event.cost_usd | currency:'USD':'symbol':'1.2-6' }}</strong>
+            <span class="more">Detalhes</span>
+          </summary>
+          <div class="detail">ID do evento <code>{{ event.event_id }}</code><br>Data original <code>{{ event.timestamp }}</code></div>
+        </details>
+      } @empty { <p>Nenhum evento nesse período.</p> }
+    </section>
+    <section class="panel">
       <h2>Consumo por ferramenta</h2>
       <div class="table-wrap">
         <table>
@@ -50,23 +80,6 @@
           </tbody>
         </table>
       </div>
-    </section>
-    <section class="panel">
-      <div class="section-title"><h2>Eventos recentes</h2><span>Até 20 · todos os meses</span></div>
-      @if (events().length === 0) {
-        <p class="empty">Não há eventos recentes.</p>
-      } @else {
-        <div class="table-wrap">
-          <table>
-            <thead><tr><th>Data e hora (UTC)</th><th>Ferramenta</th><th class="number">Quantidade</th><th class="number">Custo (USD)</th><th>Evento</th></tr></thead>
-            <tbody>
-              @for (event of events(); track event.event_id + event.timestamp) {
-                <tr><td>{{ event.timestamp | date:'dd/MM/yyyy HH:mm:ss':'UTC' }}</td><td>{{ toolName(event.tool) }}</td><td class="number">{{ event.quantity | number:'1.0-6' }} {{ toolUnit(event.tool) }}</td><td class="number">{{ event.cost_usd | currency:'USD':'symbol':'1.2-6' }}</td><td><code [title]="event.event_id">{{ event.event_id.slice(0, 8) }}…</code></td></tr>
-              }
-            </tbody>
-          </table>
-        </div>
-      }
     </section>
   } @else {
     <section class="state"><strong>Escolha um desenvolvedor e um mês</strong><p>Preencha os filtros e selecione Consultar para visualizar o consumo.</p></section>
