@@ -1,5 +1,10 @@
-node_modules
-dist
-.angular
-coverage
-.git
+node_modules/
+dist/
+.angular/
+coverage/
+.git/
+.vscode/
+.idea/
+*.log
+.env
+.env.*
